@@ -193,7 +193,7 @@
     const trailing = rest.match(/[\]})]*(?:::)?\s*$/)[0];
     const restBody = rest.slice(0, rest.length - trailing.length);
     const end = before.length + restBody.length;
-    return { editor, block, query: token.slice(mark.length) + restBody, start, end, afterText: after.slice(rest.length) };
+    return { editor, block, query: token.slice(mark.length) + restBody, start, end, closing: trailing.trimEnd(), afterText: after.slice(rest.length) };
   }
   function rangeAt(block, start, end) {
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -353,18 +353,27 @@
     place(tok);
   }
 
+  // 確定したタグを入れる。挿入でも input イベントが出るので、そこで予約された検索は取り消す
+  // (取り消さないと、「, 」を付けないときに、入れたばかりのタグの候補がまた開く)
+  function insertTag(text) {
+    document.execCommand('insertText', false, text);
+    clearTimeout(timer);
+  }
+
   function accept(k) {
     const it = items[k];
     const tok = currentToken();
     if (!it || !tok) return close();
-    const range = rangeAt(tok.block, tok.start, tok.end);
+    // 後ろがすでにカンマで続いているとき(途中のタグを置き換えるとき)は、カンマを足さない
+    const addComma = settings.comma && !/^\s*[,、]/.test(tok.afterText || '');
+    // 強調の閉じ記号(」]) ::)があるときは、記号の中ではなく後ろにカンマを足すので、記号も置き換える範囲に含める
+    const closing = addComma ? tok.closing : '';
+    const range = rangeAt(tok.block, tok.start, tok.end + closing.length);
     if (!range) return close();
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
-    // 後ろがすでにカンマで続いているとき(途中のタグを置き換えるとき)は、カンマを足さない
-    const commaFollows = /^\s*[,、]/.test(tok.afterText || '');
-    document.execCommand('insertText', false, display(names[it.i]) + (settings.comma && !commaFollows ? ', ' : ''));
+    insertTag(display(names[it.i]) + closing + (addComma ? ', ' : ''));
     addRecent(names[it.i]);
     close();
   }
@@ -479,7 +488,8 @@
       const sel = window.getSelection();
       // 入力欄にフォーカスがあるときだけ入れる(フォーカスが外れたあとも、選択の跡は残るので、それだけでは判断しない)
       if (!sel || !sel.rangeCount || !sel.anchorNode || !editorOf(sel.anchorNode) || !editorOf(document.activeElement)) return false;
-      document.execCommand('insertText', false, display(name) + (settings.comma ? ', ' : ''));
+      insertTag(display(name) + (settings.comma ? ', ' : ''));
+      close();
       addRecent(name);
       return true;
     },
